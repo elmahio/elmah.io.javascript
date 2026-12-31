@@ -1081,6 +1081,16 @@
             });
         }
 
+        // Return the first error object among the console arguments, if it has a stack trace
+        function getErrorFromArguments(args) {
+            for (var i = 0; i < args.length; i++) {
+                if (args[i] instanceof Error && objectLength(args[i].stack) !== 0) {
+                    return args[i];
+                }
+            }
+            return null;
+        }
+
         function stackString(error) {
         	var typeOF = typeof error.error;
         	var typeOFCapitalized = typeOF.charAt(0).toUpperCase() + typeOF.slice(1);
@@ -1599,6 +1609,7 @@
                 messageTemplate = errorLog.message,
                 type = logType,
                 args = Object.values(errorLog.arguments),
+                error = getErrorFromArguments(args),
                 send = 1,
                 queryParams = getSearchParameters();
 
@@ -1688,6 +1699,15 @@
                     "queryString": JSON.parse(JSON.stringify(queryParams))
                 };
 
+                // Check if an error object was logged
+                // Then use its own type, source & stacktrace
+                if(error) {
+                    var typeAndSource = getErrorTypeSource(error);
+                    jsonData.type = typeAndSource.type;
+                    jsonData.source = typeAndSource.source;
+                    jsonData.detail = error.stack;
+                }
+
                 // Add payload to jsonData
                 jsonData = merge_objects(jsonData, getPayload());
 
@@ -1708,8 +1728,19 @@
                     if (jsonData.title) {
                         // on message event
                         publicAPIs.emit('message', jsonData);
-                        // send message
-                        xhr.send(JSON.stringify(jsonData));
+
+                        if (error && typeof Promise !== "undefined" && Promise.toString().indexOf("[native code]") !== -1) {
+                            // try to pinpoint stackframes from error object
+                            inspectorGPS(error).then((result) => {
+                                // Add inspector to jsonData
+                                jsonData.data.push({ "key": "X-ELMAHIO-EXCEPTIONINSPECTOR", "value": JSON.stringify(result) });
+                                // send message trying to pinpoint stackframes
+                                stackGPS(error, xhr, jsonData);
+                            });
+                        } else {
+                            // send message
+                            xhr.send(JSON.stringify(jsonData));
+                        }
                     } else {
                         callback('missing-title', xhr.statusText);
                     }
